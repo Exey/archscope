@@ -17,6 +17,7 @@ type Quality struct {
 	Funcs, Documented int            // new functions, and those with a doc comment
 	Testable          int            // new functions a unit test could cover (SQL / query builders excluded)
 	Tested            int            // testable new functions a test file refers to by name
+	Note              string         // shown under the strip: what was not measured, and why
 	Integration       map[string]int // new functions left out as integration-test subjects, by technology
 	Untested          []Item         // the testable new functions no test mentions
 
@@ -78,6 +79,9 @@ func RenderQualityMarkdown(q *Quality) string {
 	fmt.Fprintf(&b, "| 🧫 Testable new functions without tests | %d |\n", len(q.Untested))
 	fmt.Fprintf(&b, "| 🌀 Complex new functions with a doc comment | %d of %d (%d%%) |\n", q.ComplexDocumented, q.Complex, Pct(q.ComplexDocumented, q.Complex))
 	fmt.Fprintf(&b, "| ➕ Added lines | %s source · %s test |\n\n", commaInt(q.AddedSrc), commaInt(q.AddedTest))
+	if q.Note != "" {
+		fmt.Fprintf(&b, "_⚠ %s_\n\n", q.Note)
+	}
 	if note := q.IntegrationNote(); note != "" {
 		fmt.Fprintf(&b, "_%s._\n\n", note)
 	}

@@ -340,7 +340,16 @@ func run(o runOptions) error {
 		if o.againstRef == "" {
 			o.againstRef = info.Target
 		}
-		o.noGitPull = true // origin and the request's refs were fetched just now; do not switch branches
+		if info.Source == "" || !strings.HasPrefix(info.Ref, "origin/"+info.Source) {
+			// No named branch to switch to: put the working tree on the request's own commit
+			// (detached), so the analysis, the diff and the line links all describe the same code.
+			if err := evolution.CheckoutDetached(resolved.Path, info.Ref); err != nil {
+				fmt.Println(" → git: " + err.Error() + " — function-level checks are skipped for the reviewed commit")
+			} else {
+				fmt.Println(" → git: checked out " + info.Ref + " (detached)")
+			}
+			o.noGitPull = true
+		}
 	}
 
 	// Review mode needs the ref to exist: check it before scanning anything, so a

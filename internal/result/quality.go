@@ -3,6 +3,7 @@ package result
 import (
 	"fmt"
 	"github.com/exey/archscope/internal/langprofile"
+	"github.com/exey/archscope/internal/langspec"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -50,8 +51,10 @@ func attachQuality(res *AnalysisResult, repo string, rv *evolution.Review) {
 		risk  float64 // crapkit risk (ccn × churn), 0 = not a risk-based entry
 	}
 	complexByFile := map[string][]cx{}
+	// The analysis read the checked-out tree. When the reviewed commit is another one
+	// (head != ""), its function positions and complexity do not describe the diff.
 	for _, p := range res.ModulePanels {
-		if r, ok := p.RawResult.(constructs.CodeStructureReport); ok {
+		if r, ok := p.RawResult.(constructs.CodeStructureReport); ok && head == "" {
 			for _, o := range r.HighComplexity {
 				k := filepath.Clean(o.FilePath)
 				complexByFile[k] = append(complexByFile[k], cx{name: o.Symbol, line: o.Line, cc: o.Value})
@@ -64,6 +67,9 @@ func attachQuality(res *AnalysisResult, repo string, rv *evolution.Review) {
 	}
 	parsed := map[string]*parser.ParsedFile{}
 	for _, f := range res.Files {
+		if head != "" {
+			break
+		}
 		parsed[filepath.Clean(f.FilePath)] = f
 		for _, fn := range f.BigFunctions {
 			if fn.LineCount >= qualityComplexLines {
@@ -87,7 +93,11 @@ func attachQuality(res *AnalysisResult, repo string, rv *evolution.Review) {
 		}
 	}
 
+	ps := parser.New(langspec.Default)
 	q := &evolution.Quality{}
+	if head != "" {
+		q.Note = "The reviewed commit is not checked out, so complexity and CRAP risk (read from the checked-out tree) are not applied to it — check the branch out, or review it by its link with a clean working tree, for the complex-function items."
+	}
 	seenCx := map[string]bool{}
 	for i := range rv.Files {
 		f := &rv.Files[i]
@@ -97,6 +107,9 @@ func attachQuality(res *AnalysisResult, repo string, rv *evolution.Review) {
 		abs := filepath.Clean(filepath.Join(repo, filepath.FromSlash(f.Path)))
 		isTest := security.IsTestOrBenchPath(f.Path)
 		pf := parsed[abs]
+		if head != "" { // the reviewed commit is not checked out: read the file as it is there
+			pf = ps.ParseLines(f.Path, read(f.Path))
+		}
 		if isTest {
 			q.AddedTest += f.Add
 			if head != "" {

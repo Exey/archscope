@@ -186,3 +186,19 @@ func ResolveMRLink(repo string, l MRLink, say func(string)) (MRInfo, error) {
 	say("link: " + desc)
 	return info, nil
 }
+
+// CheckoutDetached puts the working tree on ref's commit without moving any branch.
+// It refuses when tracked files have uncommitted changes.
+func CheckoutDetached(repo, ref string) error {
+	if dirtyTracked(repo) {
+		return fmt.Errorf("uncommitted changes — not switching to %s", ref)
+	}
+	sha := resolveCommit(repo, ref)
+	if sha == "" {
+		return fmt.Errorf("%s is not a commit in this repository", ref)
+	}
+	if _, err := git(repo, "checkout", "--detach", "-q", sha); err != nil {
+		return fmt.Errorf("could not check out %s (%s)", ref, shortErr(err))
+	}
+	return nil
+}

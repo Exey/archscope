@@ -103,4 +103,19 @@ func TestResolveMRLinkFetchesRequestHead(t *testing.T) {
 	if _, err := ResolveMRLink(clone, MRLink{Host: srv.URL, Project: "g/p", IID: 99, Provider: "gitlab"}, nil); err == nil {
 		t.Error("a request origin does not publish must fail")
 	}
+
+	// the working tree can be put on the request's commit, so analysis and diff agree
+	if _, err := ResolveMRLink(clone, dead, nil); err != nil { // (the failed lookup above pruned the ref)
+		t.Fatal(err)
+	}
+	if err := CheckoutDetached(clone, "origin/merge-requests/13"); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(clone, "rev-parse", "HEAD"); got != head {
+		t.Errorf("HEAD = %s, want the request head %s", got, head)
+	}
+	os.WriteFile(filepath.Join(clone, "a.txt"), []byte("dirty\n"), 0o644)
+	if err := CheckoutDetached(clone, "origin/dev"); err == nil {
+		t.Error("uncommitted changes must stop the switch")
+	}
 }

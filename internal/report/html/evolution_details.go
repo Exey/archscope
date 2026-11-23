@@ -252,6 +252,9 @@ func writeQuality(b *strings.Builder, q *evolution.Quality) {
 		}
 		b.WriteString(`</ul>`)
 	}
+	if q.Note != "" {
+		fmt.Fprintf(b, `<p class="as-evo__meta">⚠ %s</p>`, esc(q.Note))
+	}
 	if note := q.IntegrationNote(); note != "" {
 		fmt.Fprintf(b, `<p class="as-evo__meta">🔌 %s.</p>`, esc(note))
 	}
