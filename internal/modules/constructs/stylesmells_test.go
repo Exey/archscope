@@ -407,3 +407,56 @@ func Fetch(u string) error {
 		t.Errorf("python http = %v", got)
 	}
 }
+
+func TestStyleRedisRules(t *testing.T) {
+	bad := `package s
+
+func (s *S) Start(ctx context.Context) error {
+	status, _ := s.redisClient.HGet(ctx, metaKey, "status").Result()
+	if status == active {
+		return errBusy
+	}
+	s.redisClient.HSet(bgCtx, metaKey, map[string]any{"a": 1})
+	s.redisClient.Del(bgCtx, eventsKey)
+	return nil
+}
+
+func (s *S) drain(ctx context.Context) {
+	results, err := s.redisClient.XRead(ctx, &redis.XReadArgs{
+		Streams: []string{k, id},
+		Count:   10000,
+	}).Result()
+	for _, r := range results {
+		use(r)
+	}
+}
+`
+	got := styleIDs("/x/s.go", bad)
+	if got["err-redis-ignored"] != 2 || got["redis-check-then-act"] != 1 || got["redis-truncated-read"] != 1 {
+		t.Errorf("got %v", got)
+	}
+	good := `package s
+
+func (s *S) Start(ctx context.Context) error {
+	ok, err := s.redisClient.SetNX(ctx, metaKey, 1, ttl).Result()
+	if err := s.redisClient.HSet(ctx, metaKey, "s", 1).Err(); err != nil {
+		return err
+	}
+	_ = ok
+	return err
+}
+
+func (s *S) drain(ctx context.Context) {
+	for {
+		results, err := s.redisClient.XRead(ctx, &redis.XReadArgs{Count: 100}).Result()
+		if err != nil || len(results) == 0 {
+			return
+		}
+	}
+}
+`
+	got = styleIDs("/x/s.go", good)
+	if got["err-redis-ignored"]+got["redis-check-then-act"]+got["redis-truncated-read"] != 0 {
+		t.Errorf("handled code flagged: %v", got)
+	}
+}

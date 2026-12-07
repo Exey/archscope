@@ -3,7 +3,9 @@
 //
 //   - OS: a failing os call whose error is dropped, or a library that exits the process,
 //   - HTTP: calls with no timeout, a response whose status or body is never looked at,
-//   - gRPC: handlers that return plain errors, which clients see as codes.Unknown.
+//   - gRPC: handlers that return plain errors, which clients see as codes.Unknown,
+//   - Redis: write errors that are dropped, a read that decides a later write to the
+//     same key (check-then-act), and a COUNT-limited stream read done only once.
 //
 // Lexical, like the rest of the subcard: a rule looks a few lines ahead inside the
 // same function and stays quiet when it sees the handling.
@@ -36,6 +38,7 @@ func (c *styleCtx) scanErrors() {
 	switch c.fe {
 	case ".go":
 		c.scanGoErrors()
+		c.scanGoRedis()
 	case ".py":
 		c.scanPyHTTP()
 	}
@@ -101,6 +104,83 @@ func (c *styleCtx) scanGoErrors() {
 						"Clients see codes.Unknown with the message. Return status.Error(codes.InvalidArgument | NotFound | Internal …, msg) so they can react to the failure kind.", "grpc", false)
 					break
 				}
+			}
+		}
+	}
+}
+
+var (
+	// a Redis command written as a statement of its own: the result and its error are gone
+	reRedisDropped = regexp.MustCompile(`^\s*(?:[\w]+\.)*(?:\w*[Rr]edis\w*|rdb|RDB)\.(Set|SetEx|SetNX|MSet|HSet|HDel|Del|Expire|XAdd|XDel|LPush|RPush|SAdd|SRem|ZAdd|ZRem|Publish|Incr|Decr|IncrBy)\(`)
+	reRedisRead    = regexp.MustCompile(`^\s*(?:if\s+)?(\w+)\s*,\s*\w+\s*:?=\s*(?:\w+\.)*(?:\w*[Rr]edis\w*|rdb|RDB)\.(?:Get|HGet|Exists|HExists|SIsMember|HGetAll)\(\s*\w+\s*,\s*([\w.]+(?:\([^()]*\))?)`)
+	reRedisWrite   = regexp.MustCompile(`(?:\w*[Rr]edis\w*|rdb|RDB)\.(?:Set|SetEx|HSet|MSet|Del|XAdd|LPush|RPush|SAdd)\(\s*\w+\s*,\s*([\w.]+(?:\([^()]*\))?)`)
+	reRedisAtomic  = regexp.MustCompile(`\.(?:SetNX|HSetNX|SetArgs|Watch|Eval|EvalSha|TxPipelined|TxPipeline)\(|\.Run\(|\bredis\.NewScript\b`)
+	reCountOne     = regexp.MustCompile(`Count:\s*1\b`)
+	reRedisStream  = regexp.MustCompile(`\.(XRead|XReadGroup)\(`)
+)
+
+// scanGoRedis runs the Redis rules.
+func (c *styleCtx) scanGoRedis() {
+	code := c.m.code
+	loops := csLoopLines(code, false)
+	funcEnd := func(i int) int {
+		for j := i + 1; j < len(code); j++ {
+			if strings.HasPrefix(code[j], "func ") {
+				return j
+			}
+		}
+		return len(code)
+	}
+	funcStart := func(i int) int {
+		for j := i; j >= 0; j-- {
+			if strings.HasPrefix(code[j], "func ") {
+				return j
+			}
+		}
+		return 0
+	}
+	for i, l := range code {
+		if m := reRedisDropped.FindStringSubmatch(l); m != nil {
+			prev := ""
+			if i > 0 {
+				prev = strings.TrimSpace(code[i-1])
+			}
+			if !strings.HasSuffix(prev, "(") && !strings.HasSuffix(prev, ",") && !strings.HasSuffix(prev, "=") && !strings.HasSuffix(prev, ".") {
+				sev := security.SevMedium
+				if m[1] == "Del" || m[1] == "Expire" {
+					sev = security.SevLow
+				}
+				c.add(i, sev, "err-redis-ignored", "Redis error is dropped",
+					"A network blip or a down server fails silently and the code carries on as if the "+m[1]+" had happened. Check `.Err()`: return it when later steps depend on the write, otherwise log it.", m[1], false)
+			}
+		}
+		if m := reRedisRead.FindStringSubmatch(l); m != nil {
+			value, key := m[1], m[2]
+			body := strings.Join(code[funcStart(i):funcEnd(i)], "\n")
+			if value == "_" || reRedisAtomic.MatchString(body) {
+				continue
+			}
+			tested := false
+			use := rx(`\bif\b[^\n]*\b` + regexp.QuoteMeta(value) + `\b`)
+			for j := i; j < funcEnd(i); j++ {
+				if use.MatchString(code[j]) {
+					tested = true
+				}
+				if w := reRedisWrite.FindStringSubmatch(code[j]); tested && j > i && w != nil && w[1] == key {
+					c.add(i, security.SevMedium, "redis-check-then-act", "Redis check-then-act race",
+						"The value read here decides a later write to the same key, and another request can change it in between (two callers both pass the check). Make it one atomic step: SETNX / SET NX, WATCH with a transaction, or a Lua script.", key, false)
+					break
+				}
+			}
+		}
+		if m := reRedisStream.FindStringSubmatch(l); m != nil && loops[i] < 0 {
+			call := l
+			for j := i + 1; j < len(code) && j <= i+6 && strings.Count(call, "(") > strings.Count(call, ")"); j++ {
+				call += " " + code[j]
+			}
+			if strings.Contains(call, "Count:") && !reCountOne.MatchString(call) {
+				c.add(i, security.SevMedium, "redis-truncated-read", "Stream read is capped and done once",
+					"COUNT limits one reply: entries beyond it are silently left behind. Read in a loop, moving the start ID past the last message, until the reply is empty.", m[1], false)
 			}
 		}
 	}

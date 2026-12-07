@@ -103,6 +103,10 @@ type mlRule struct {
 	// only" (equivalent to the original single-line check).
 	skipContext []string
 	skipWindow  int
+
+	// handled, when set, judges each acquire site on its own (is THIS resource
+	// released or handed on?) and replaces the file-wide acquire/release count.
+	handled func(lines []string, i int) bool
 }
 
 var mlRules = []mlRule{
@@ -120,8 +124,8 @@ var mlRules = []mlRule{
 	// worst in exactly the multi-resource files most likely to have the bug.
 	{id: "go.context_cancel", label: "context.With* cancel func never called",
 		severity: security.SevHigh, langs: []string{"go"},
-		acquire: regexp.MustCompile(`\bcontext\.With(?:Cancel|Timeout|Deadline)\s*\(`),
-		release: regexp.MustCompile(`\bcancel\w*\s*\(\s*\)`),
+		acquire: regexp.MustCompile(`\bcontext\.With(?:Cancel|CancelCause|Timeout|TimeoutCause|Deadline|DeadlineCause)\s*\(`),
+		handled: cancelHandled,
 		advice: "A context.With{Cancel,Timeout,Deadline} whose cancel func is never called leaks the " +
 			"context's internal goroutine/timer for the life of the parent context. Always `defer cancel()` " +
 			"right after acquiring it."},
@@ -561,7 +565,7 @@ func (r mlRule) detect(filePath string, lines []string) []MLFinding {
 	for i, l := range lines {
 		if r.acquire.MatchString(l) {
 			start := max(i-window+1, 0)
-			if !containsAnyInRange(lines, start, i, r.skipContext) {
+			if !containsAnyInRange(lines, start, i, r.skipContext) && (r.handled == nil || !r.handled(lines, i)) {
 				acquireLines = append(acquireLines, i+1)
 			}
 		}
@@ -572,7 +576,7 @@ func (r mlRule) detect(filePath string, lines []string) []MLFinding {
 	if len(acquireLines) == 0 {
 		return nil
 	}
-	if r.release != nil {
+	if r.release != nil && r.handled == nil {
 		ratio := r.ratio
 		if ratio <= 0 {
 			ratio = 1
@@ -876,4 +880,45 @@ func (MemoryLeaks) RenderHTML(res any) string {
 	}
 	b.WriteString(`</tbody></table></div>`)
 	return b.String()
+}
+
+// reCancelAssign: `ctx, cancel := context.WithX(` / `s.ctx, s.stop = context.WithX(`.
+var reCancelAssign = regexp.MustCompile(`([\w.]+)\s*,\s*([\w.]+)\s*:?=\s*context\.With\w+\s*\(`)
+
+// cancelHandled reports whether the cancel func of the context created on line i
+// is dealt with: returned to the caller with the context, or mentioned again —
+// called, deferred, passed on, stored — in the same function (anywhere in the
+// file for a struct field). Only a discarded `_` or a never-used name leaks.
+func cancelHandled(lines []string, i int) bool {
+	line := strings.TrimSpace(lines[i])
+	if strings.HasPrefix(line, "return ") {
+		return true
+	}
+	if i > 0 && !strings.Contains(line, "=") {
+		line = strings.TrimSpace(lines[i-1]) + " " + line
+	}
+	m := reCancelAssign.FindStringSubmatch(line)
+	if m == nil {
+		return true // not an assignment we can follow
+	}
+	name := m[2]
+	if name == "_" {
+		return false
+	}
+	from, to := i+1, len(lines)
+	field := strings.Contains(name, ".")
+	if field {
+		from = 0
+		name = name[strings.LastIndex(name, ".")+1:]
+	}
+	use := rx(`\b` + regexp.QuoteMeta(name) + `\b`)
+	for j := from; j < to; j++ {
+		if !field && strings.HasPrefix(lines[j], "func ") {
+			break
+		}
+		if j != i && use.MatchString(lines[j]) {
+			return true
+		}
+	}
+	return false
 }
