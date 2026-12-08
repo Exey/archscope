@@ -8,6 +8,7 @@
 //
 //	--open          open the report in the default browser when done
 //	--spec <file>   OpenAPI spec (repeatable, comma-separated) the code is analysed against, in addition to specs found in the tree
+//	--coverage-only  write only the unit-test coverage plan (testable functions not fully covered, by CRAP)
 //	--coverage <file> test-coverage artifact (coverage.py xml/json, Go cover profile, lcov, istanbul) for the 🧨 CRAP risk card (repeatable; found automatically when absent)
 //	--inspect <file> saved celery inspect / rabbitmqctl output for the 🧵 Concurrency card (repeatable)
 //	--browser <name> open the report in that browser (chrome | firefox | safari | edge | brave | opera | <app>); implies --open
@@ -202,6 +203,7 @@ func main() {
 	fs.BoolVar(&o.renderModules, "render-modules", false, "include the Modules & Microservices section and its CDN-loaded graphs (omitted by default)")
 	fs.StringVar(&o.failOn, "fail-on", "", "exit 2 when findings exist at or above threshold: low | medium | high")
 	fs.StringVar(&o.groupBy, "group-by", "", "how to group platform tabs: language | folder | gitrepo (default: auto-detected from .git count, prompts interactively when 2+ repos are found)")
+	fs.BoolVar(&o.coverageOnly, "coverage-only", false, "write only the unit-test coverage plan: testable functions not fully covered, ranked by CRAP, alone and by file (html; --format md too)")
 	fs.BoolVar(&o.noGitPull, "no-git-pull", false, "review mode: don't fetch, switch to the reviewed branch or fast-forward branches — review the repository exactly as it is")
 	fs.BoolVar(&o.scanAllFiles, "scan-all-files", false, "also scan git-submodule (third-party/vendored) directories, skipped by default")
 
@@ -292,7 +294,7 @@ func preflightReview(path, reviewRef, againstRef string) ([]string, error) {
 type runOptions struct {
 	target, ref, cfgPath, outputDir, format, failOn, groupBy, evolutionSpec, reviewRef, againstRef string
 	depth                                                                                          int
-	open, renderModules, scanAllFiles, noGitPull                                                   bool
+	open, renderModules, scanAllFiles, noGitPull, coverageOnly                                     bool
 }
 
 // run executes the full analysis. Deferred cleanup (clone temp dir removal)
@@ -305,6 +307,7 @@ func run(o runOptions) error {
 	if o.outputDir == "" {
 		o.outputDir = cfg.Output.Dir
 	}
+	explicitFormat := o.format
 	if o.format == "" {
 		o.format = cfg.Output.Format
 	}
@@ -328,6 +331,13 @@ func run(o runOptions) error {
 		return fmt.Errorf("archscope: %w", err)
 	}
 	defer resolved.Cleanup() //nolint:errcheck // best-effort removal of the clone's temp dir
+
+	if o.coverageOnly {
+		if err := sliceConflicts(o); err != nil {
+			return err
+		}
+		return runSlice(o, cfg, resolved.Path, "coverage", explicitFormat)
+	}
 
 	// --review takes the merge/pull request's web address as well as a ref: fetch the
 	// request's head, learn its source and target branch, and review that.
@@ -550,6 +560,7 @@ func printUsage() {
 Flags:
   --open              open the HTML report in the browser when done
   --spec <file>       OpenAPI spec to analyse the code against (comma-separated or repeated); added to the specs found in the tree
+  --coverage-only     write only the unit-test coverage plan: testable functions not fully covered, ranked by CRAP and grouped by file (html; add --format md)
   --coverage <file>   test-coverage file for the 🧨 CRAP risk card: coverage.py xml/json, Go cover profile, lcov, istanbul (comma-separated or repeated; found automatically when absent)
   --inspect <file>    saved "celery inspect registered|scheduled" / "rabbitmqctl list_queues|list_exchanges|list_bindings" output (comma-separated or repeated)
   --browser <name>    open it in that browser instead of the default (chrome | firefox | safari | edge | brave | opera | <app>); implies --open

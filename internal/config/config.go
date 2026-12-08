@@ -66,6 +66,7 @@ type Config struct {
 	NoSpecScan    bool     `json:"-"` // baseline trees skip the OpenAPI scan
 	InspectPaths  []string `json:"-"` // --inspect: celery inspect / rabbitmqctl dumps
 	CoveragePaths []string `json:"-"` // --coverage: test-coverage artifacts for the CRAP risk card
+	OnlyModules   []string `json:"-"` // slice report (--coverage-only): run just these modules, no security / git / spec pass
 	SpecPaths     []string `json:"-"` // --spec: OpenAPI documents to analyse the code against, wherever they live
 }
 

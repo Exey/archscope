@@ -79,6 +79,7 @@ func (f CrapFunc) Why() string {
 
 // CrapReport is the card's data.
 type CrapReport struct {
+	All           []CrapFunc // every function scored, worst risk first
 	Total         int        // functions scored
 	Risky         []CrapFunc // risk ≥ CrapRiskThreshold, worst first
 	Top           []CrapFunc // the first crapTopN by risk
@@ -219,6 +220,7 @@ func buildCrap(raw []crapRaw) CrapReport {
 			}
 		}
 	}
+	rep.All = all
 	rep.Top = all[:min(crapTopN, len(all))]
 	return rep
 }

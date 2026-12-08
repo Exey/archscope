@@ -390,6 +390,9 @@ func vscodeHref(absPath string, line int) string {
 	return h
 }
 
+// VSCodeHref is the editor deep link of an absolute path at a line ("" when it has none).
+func VSCodeHref(absPath string, line int) string { return vscodeHref(absPath, line) }
+
 // occurrenceLink renders a symbol as a vscode deep link, or plain escaped text
 // when no deep link can be built. Shared by every constructs detector's HTML.
 func occurrenceLink(symbol, filePath string, line int) string {

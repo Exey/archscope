@@ -137,12 +137,19 @@ func RunWithProgress(rootPath string, cfg config.Config, progress func(string)) 
 	hotspots := g.GetTopHotspots(hotspotCount(cfg))
 
 	// 4) Git history (repo-wide), degrading gracefully when absent.
-	if len(scan.GitRepos) > 0 {
+	if len(cfg.OnlyModules) > 0 {
+		// quiet: nothing to say about history in a slice run
+	} else if len(scan.GitRepos) > 0 {
 		step(fmt.Sprintf("Analyzing git history (%d repo(s))…", len(scan.GitRepos)))
 	} else {
 		step("No git repository — skipping history")
 	}
-	gitBundle := buildGitBundle(scan.GitRepos, cfg)
+	gitRepos := scan.GitRepos
+	if len(cfg.OnlyModules) > 0 {
+		gitRepos = nil // a slice report reads no history beyond what its modules ask for
+		cfg.Security.Enabled, cfg.NoSpecScan = false, true
+	}
+	gitBundle := buildGitBundle(gitRepos, cfg)
 
 	// 5) Security + score.
 	var results []security.RuleResult
@@ -219,7 +226,7 @@ func RunWithProgress(rootPath string, cfg config.Config, progress func(string)) 
 
 	// 6) Report modules, run per platform tab.
 	step("Running report modules…")
-	panels := runModules(scan, files, step)
+	panels := runModules(scan, files, step, toSet(cfg.OnlyModules))
 
 	projectName := cfg.ProjectName
 	if projectName == "" {
@@ -267,7 +274,7 @@ func RunWithProgress(rootPath string, cfg config.Config, progress func(string)) 
 
 // runModules executes each registered report module against every platform tab
 // whose files include a language the module applies to, rendering its panel.
-func runModules(scan *scanner.ScanResult, files []*parser.ParsedFile, step func(string)) []ModulePanel {
+func runModules(scan *scanner.ScanResult, files []*parser.ParsedFile, step func(string), only map[string]bool) []ModulePanel {
 	byPlatform := map[langspec.Platform][]*parser.ParsedFile{}
 	for _, f := range files {
 		byPlatform[langspec.Platform(f.Platform)] = append(byPlatform[langspec.Platform(f.Platform)], f)
@@ -299,6 +306,9 @@ func runModules(scan *scanner.ScanResult, files []*parser.ParsedFile, step func(
 		}
 		var runs []analyzed
 		for _, m := range modules.Default.All() {
+			if len(only) > 0 && !only[m.ID()] {
+				continue
+			}
 			applies := false
 			for id := range langIDs {
 				if m.AppliesTo(id) {
