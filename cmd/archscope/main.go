@@ -42,6 +42,7 @@ import (
 	"github.com/exey/archscope/internal/evolution"
 	"github.com/exey/archscope/internal/fetch"
 	_ "github.com/exey/archscope/internal/lang" // register language specs
+	"github.com/exey/archscope/internal/langprofile"
 	"github.com/exey/archscope/internal/modules"
 	_ "github.com/exey/archscope/internal/modules/arch" // register report modules
 	_ "github.com/exey/archscope/internal/modules/constructs"
@@ -116,6 +117,10 @@ func splitArgs(rawArgs []string) (target string, flagArgs []string, err error) {
 			break
 		}
 		if !strings.HasPrefix(a, "-") {
+			if _, isLink := evolution.ParseMRLink(a); isLink {
+				flagArgs = append(flagArgs, "--review="+a) // `<path> --coverage-only go <MR link>`
+				continue
+			}
 			if target != "" {
 				return "", nil, fmt.Errorf("unexpected argument %q (target already set to %q)", a, target)
 			}
@@ -146,6 +151,21 @@ func splitArgs(rawArgs []string) (target string, flagArgs []string, err error) {
 				val += "," + rawArgs[i]
 			}
 			flagArgs = append(flagArgs, "--evolution="+val)
+		case flagName == "coverage-only" && !inline:
+			// Bare = every platform; platform names that follow narrow it (not a directory of that name).
+			var names []string
+			for i+1 < len(rawArgs) && !strings.HasPrefix(rawArgs[i+1], "-") && !isExistingDir(rawArgs[i+1]) {
+				if _, ok := langprofile.PlatformID(rawArgs[i+1]); !ok {
+					break
+				}
+				i++
+				names = append(names, rawArgs[i])
+			}
+			v := "true"
+			if len(names) > 0 {
+				v = strings.Join(names, ",")
+			}
+			flagArgs = append(flagArgs, "--coverage-only="+v)
 		case flagName == "review" && !inline:
 			// Bare `--review` reviews against the local default branch ("auto");
 			// a following value is the ref, unless it is a flag or the scan target.
@@ -203,7 +223,7 @@ func main() {
 	fs.BoolVar(&o.renderModules, "render-modules", false, "include the Modules & Microservices section and its CDN-loaded graphs (omitted by default)")
 	fs.StringVar(&o.failOn, "fail-on", "", "exit 2 when findings exist at or above threshold: low | medium | high")
 	fs.StringVar(&o.groupBy, "group-by", "", "how to group platform tabs: language | folder | gitrepo (default: auto-detected from .git count, prompts interactively when 2+ repos are found)")
-	fs.BoolVar(&o.coverageOnly, "coverage-only", false, "write only the unit-test coverage plan: testable functions not fully covered, ranked by CRAP, alone and by file (html; --format md too)")
+	fs.Var(&o.slice, "coverage-only", "write only the unit-test coverage plan: testable functions not fully covered, ranked by CRAP, alone and by file (html; --format md too). Bare = every platform; or name some: --coverage-only ts py (go, python/py, typescript/ts, javascript/js, java, kotlin/kt, swift, rust/rs, csharp/cs, dart, ruby/rb, php, c/cpp)")
 	fs.BoolVar(&o.noGitPull, "no-git-pull", false, "review mode: don't fetch, switch to the reviewed branch or fast-forward branches — review the repository exactly as it is")
 	fs.BoolVar(&o.scanAllFiles, "scan-all-files", false, "also scan git-submodule (third-party/vendored) directories, skipped by default")
 
@@ -294,7 +314,8 @@ func preflightReview(path, reviewRef, againstRef string) ([]string, error) {
 type runOptions struct {
 	target, ref, cfgPath, outputDir, format, failOn, groupBy, evolutionSpec, reviewRef, againstRef string
 	depth                                                                                          int
-	open, renderModules, scanAllFiles, noGitPull, coverageOnly                                     bool
+	open, renderModules, scanAllFiles, noGitPull                                                   bool
+	slice                                                                                          sliceFlag
 }
 
 // run executes the full analysis. Deferred cleanup (clone temp dir removal)
@@ -332,11 +353,10 @@ func run(o runOptions) error {
 	}
 	defer resolved.Cleanup() //nolint:errcheck // best-effort removal of the clone's temp dir
 
-	if o.coverageOnly {
+	if o.slice.on {
 		if err := sliceConflicts(o); err != nil {
 			return err
 		}
-		return runSlice(o, cfg, resolved.Path, "coverage", explicitFormat)
 	}
 
 	// --review takes the merge/pull request's web address as well as a ref: fetch the
@@ -372,6 +392,10 @@ func run(o runOptions) error {
 				o.againstRef = sr.Against
 			}
 		}
+	}
+	if o.slice.on {
+		// the branch is checked out (merge request link) or the tree is as it is: slice it
+		return runSlice(o, cfg, resolved.Path, "coverage", explicitFormat)
 	}
 	if o.reviewRef != "" {
 		changed, err := preflightReview(resolved.Path, o.reviewRef, o.againstRef)
@@ -560,7 +584,7 @@ func printUsage() {
 Flags:
   --open              open the HTML report in the browser when done
   --spec <file>       OpenAPI spec to analyse the code against (comma-separated or repeated); added to the specs found in the tree
-  --coverage-only     write only the unit-test coverage plan: testable functions not fully covered, ranked by CRAP and grouped by file (html; add --format md)
+  --coverage-only [platform …]  write only the unit-test coverage plan: testable functions not fully covered, ranked by CRAP and grouped by file (html; add --format md); bare = every platform, or e.g. "--coverage-only ts py"; add a merge/pull request link to check out its branch first (go, python/py, typescript/ts, javascript/js, java, kotlin/kt, swift, rust/rs, csharp/cs, dart, ruby/rb, php, c/cpp)
   --coverage <file>   test-coverage file for the 🧨 CRAP risk card: coverage.py xml/json, Go cover profile, lcov, istanbul (comma-separated or repeated; found automatically when absent)
   --inspect <file>    saved "celery inspect registered|scheduled" / "rabbitmqctl list_queues|list_exchanges|list_bindings" output (comma-separated or repeated)
   --browser <name>    open it in that browser instead of the default (chrome | firefox | safari | edge | brave | opera | <app>); implies --open

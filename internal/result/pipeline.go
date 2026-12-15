@@ -5,6 +5,7 @@ package result
 
 import (
 	"fmt"
+	"github.com/exey/archscope/internal/langprofile"
 	"os"
 	"path/filepath"
 	"sort"
@@ -226,7 +227,7 @@ func RunWithProgress(rootPath string, cfg config.Config, progress func(string)) 
 
 	// 6) Report modules, run per platform tab.
 	step("Running report modules…")
-	panels := runModules(scan, files, step, toSet(cfg.OnlyModules))
+	panels := runModules(scan, files, step, toSet(cfg.OnlyModules), toSet(cfg.OnlyLanguages))
 
 	projectName := cfg.ProjectName
 	if projectName == "" {
@@ -274,7 +275,7 @@ func RunWithProgress(rootPath string, cfg config.Config, progress func(string)) 
 
 // runModules executes each registered report module against every platform tab
 // whose files include a language the module applies to, rendering its panel.
-func runModules(scan *scanner.ScanResult, files []*parser.ParsedFile, step func(string), only map[string]bool) []ModulePanel {
+func runModules(scan *scanner.ScanResult, files []*parser.ParsedFile, step func(string), only, onlyLangs map[string]bool) []ModulePanel {
 	byPlatform := map[langspec.Platform][]*parser.ParsedFile{}
 	for _, f := range files {
 		byPlatform[langspec.Platform(f.Platform)] = append(byPlatform[langspec.Platform(f.Platform)], f)
@@ -283,6 +284,15 @@ func runModules(scan *scanner.ScanResult, files []*parser.ParsedFile, step func(
 	for _, pg := range scan.PlatformsOrdered() {
 		plat := pg.Platform
 		pfs := byPlatform[plat]
+		if len(onlyLangs) > 0 { // a platform filter: other languages are not analysed at all
+			kept := pfs[:0:0]
+			for _, f := range pfs {
+				if p := langprofile.For(f.FilePath); p != nil && onlyLangs[p.ID] {
+					kept = append(kept, f)
+				}
+			}
+			pfs = kept
+		}
 		if len(pfs) == 0 {
 			continue
 		}

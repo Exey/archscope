@@ -39,7 +39,7 @@ func fixture(t *testing.T) *result.AnalysisResult {
 // Without a coverage file a test mention counts as covered; entry points are not
 // subjects; filesystem code is only counted; files rank by their total CRAP.
 func TestCoveragePlan(t *testing.T) {
-	d := Coverage{}.Build(fixture(t))
+	d := Coverage{}.Build(fixture(t), Options{})
 	var top, files []string
 	for _, r := range d.Top {
 		top = append(top, r.Name)
@@ -56,25 +56,70 @@ func TestCoveragePlan(t *testing.T) {
 	if len(d.Tables) != 2 || d.Tables[0].Rows[0][0] != "filesystem / OS" || d.Tables[1].Rows[0][0] != "a.go" {
 		t.Errorf("integration stats = %+v", d.Tables)
 	}
-	if len(d.Notes) != 1 || !strings.Contains(d.Notes[0], "Estimate for go") {
-		t.Errorf("notes = %v", d.Notes)
+	if len(d.Cards) != 1 || d.Cards[0].Title != "Go" || d.Cards[0].Tiles[0].Hint != "1 of 4" || d.Cards[0].Tiles[3].Value != "1" {
+		t.Errorf("cards = %+v", d.Cards) // 4 testable (heavy, named, small, other), 1 tested (named); load is not testable
 	}
 }
 
 func TestRenderLinksOnlyTestableRows(t *testing.T) {
 	res := fixture(t)
-	d := Coverage{}.Build(res)
+	d := Coverage{}.Build(res, Options{})
 	h := RenderHTML(res, "coverage", d)
 	for _, want := range []string{`data-md-src="as-slice-md"`, `data-md-file="demo-coverage.md"`, "vscode://file" + filepath.ToSlash(res.RootPath) + "/a.go:2", "as-theme-light"} {
 		if !strings.Contains(h, want) {
 			t.Errorf("html is missing %q", want)
 		}
 	}
-	stats := h[strings.LastIndex(h, "<h2>Needs an integration test"):strings.Index(h, `<div class="as-foot">`)]
+	stats := h[strings.LastIndex(h, "<h2>Not unit-testable"):strings.LastIndex(h, `class="as-foot"`)]
 	if strings.Contains(stats, "<a ") {
 		t.Error("the integration statistics must not be clickable")
 	}
+	for _, want := range []string{`id="as-vs-path"`, `class="as-sb-data"`, "Coverage by folder", "Top 3 most problematic functions"} {
+		if !strings.Contains(h, want) {
+			t.Errorf("html is missing %q", want)
+		}
+	}
+	if strings.Index(h, "<h2>By file") > strings.Index(h, "<h2>Top 3 most") {
+		t.Error("By file belongs above the top list")
+	}
+	if strings.Index(h, "<h2>Top 3 most") > strings.LastIndex(h, "<h2>Not unit-testable") {
+		t.Error("the top list belongs above the not-unit-testable statistics")
+	}
 	if md := RenderMarkdown(res, d); !strings.Contains(md, "| heavy |") || !strings.Contains(md, "## By file (2)") {
 		t.Errorf("markdown:\n%s", md)
+	}
+}
+
+func TestPlatformFilter(t *testing.T) {
+	res := fixture(t)
+	if d := (Coverage{}).Build(res, Options{Platforms: []string{"python"}}); len(d.Top) != 0 || len(d.Groups) != 0 {
+		t.Errorf("a Python-only report must not list Go functions: %+v", d.Top)
+	}
+	if d := (Coverage{}).Build(res, Options{Platforms: []string{"go", "python"}}); len(d.Top) != 3 {
+		t.Errorf("go + python keeps the Go functions, got %d", len(d.Top))
+	}
+}
+
+// A private function a tested function calls — directly or through other private
+// ones — ran with it, as under go test -cover: no test of its own is needed.
+func TestCoverageThroughTestedCaller(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "a.go")
+	tst := filepath.Join(dir, "a_test.go")
+	os.WriteFile(src, []byte("package p\nfunc Run() { helper() }\nfunc helper() { deep() }\nfunc deep() {}\nfunc lonely() {}\n"), 0o644)
+	os.WriteFile(tst, []byte("package p\nfunc TestRun(t *testing.T) { Run() }\n"), 0o644)
+	fn := func(name string, line int) constructs.CrapFunc {
+		return constructs.CrapFunc{Symbol: name, FilePath: src, Line: line, EndLine: line, CCN: 2, CRAP: 5, CovState: "no artifact"}
+	}
+	res := &result.AnalysisResult{RootPath: dir, ProjectName: "demo",
+		Files: []*parser.ParsedFile{{FilePath: src}, {FilePath: tst}},
+		ModulePanels: []result.ModulePanel{{RawResult: constructs.CodeStructureReport{Crap: constructs.CrapReport{All: []constructs.CrapFunc{
+			fn("Run", 2), fn("helper", 3), fn("deep", 4), fn("lonely", 5)}}}}}}
+	d := Coverage{}.Build(res, Options{})
+	if got := d.Cards[0].Tiles[0].Hint; got != "3 of 4 · 2 through a tested caller" {
+		t.Errorf("hint = %q", got)
+	}
+	if len(d.Top) != 1 || d.Top[0].Name != "lonely" {
+		t.Errorf("top = %+v", d.Top)
 	}
 }

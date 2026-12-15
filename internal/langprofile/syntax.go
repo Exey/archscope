@@ -436,3 +436,27 @@ func init() {
 		p.Values = valuesByID[p.ID]
 	}
 }
+
+// aliases are the short and full names a user types for a platform.
+var aliases = map[string]string{
+	"go": "go", "golang": "go",
+	"py": "python", "python": "python",
+	"ts": "typescript", "typescript": "typescript",
+	"js": "javascript", "javascript": "javascript", "node": "javascript",
+	"java": "java",
+	"kt":   "kotlin", "kotlin": "kotlin",
+	"swift": "swift",
+	"rs":    "rust", "rust": "rust",
+	"cs": "csharp", "csharp": "csharp", "c#": "csharp",
+	"dart": "dart",
+	"rb":   "ruby", "ruby": "ruby",
+	"php": "php",
+	"c":   "c/c++", "cpp": "c/c++", "c++": "c/c++", "cc": "c/c++",
+}
+
+// PlatformID resolves a short or full platform name ("ts", "TypeScript", "py") to
+// its profile ID.
+func PlatformID(name string) (string, bool) {
+	id, ok := aliases[strings.ToLower(strings.TrimSpace(name))]
+	return id, ok
+}

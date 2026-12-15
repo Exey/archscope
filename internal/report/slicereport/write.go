@@ -10,8 +10,8 @@ import (
 
 // Write builds s for res and writes it into dir as "<project>-<id>.<format>";
 // format is "html" or "md". It returns the path.
-func Write(res *result.AnalysisResult, s Slice, dir, format string) (string, error) {
-	doc := s.Build(res)
+func Write(res *result.AnalysisResult, s Slice, o Options, dir, format string) (string, error) {
+	doc := s.Build(res, o)
 	var out string
 	switch format {
 	case "html":
