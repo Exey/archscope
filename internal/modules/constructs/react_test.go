@@ -119,9 +119,18 @@ func TestReactComponentRules(t *testing.T) {
 		}
 	}
 
-	deep := "export function Deep() {\n  return (\n    <A><B><C><D><E><F><G>x</G></F></E></D></C></B></A>\n  );\n}\n"
+	deep := "export function Deep() {\n  return (\n    <A><B><C><D><E><F><G>x</G><H/></F><H/></E><H/></D><H/></C><H/></B><H/></A>\n  );\n}\n"
 	if ids := issueIDs(tsxReport(t, deep).ReactIssues); !hasRule(ids, "react-deep-jsx") {
 		t.Errorf("deep jsx missed: %v", ids)
+	}
+	// a provider chain around the app root is idiomatic: every level has one element and nothing else
+	app := "export const App = () => {\n  return (\n    <Provider store={store}>\n      <BrowserRouter>\n        <QueryParamProvider adapter={A} options={{ updateType: \"replace\" }}>\n          <QueryClientProvider client={q}>\n            <ErrorBoundary fallback={<ErrorFallback />}>\n              <LocaleAdapter>\n                <NiceModal.Provider>\n                  <AppContent />\n                </NiceModal.Provider>\n              </LocaleAdapter>\n            </ErrorBoundary>\n          </QueryClientProvider>\n        </QueryParamProvider>\n      </BrowserRouter>\n    </Provider>\n  );\n};\n"
+	if ids := issueIDs(tsxReport(t, app).ReactIssues); hasRule(ids, "react-deep-jsx") {
+		t.Errorf("provider chain flagged: %v", ids)
+	}
+	divs := "export function D() {\n  return (\n    <div><div><div><div><div><div><div><span>x</span></div></div></div></div></div></div></div>\n  );\n}\n"
+	if ids := issueIDs(tsxReport(t, divs).ReactIssues); !hasRule(ids, "react-deep-jsx") {
+		t.Errorf("nested divs are markup, not wrappers: %v", ids)
 	}
 	shallow := "export function S() {\n  return <A><B><C>x</C></B></A>;\n}\n"
 	if ids := issueIDs(tsxReport(t, shallow).ReactIssues); len(ids) != 0 {

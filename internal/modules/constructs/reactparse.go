@@ -295,6 +295,8 @@ type jsxTag struct {
 	attrs string
 	kind  int // 0 open, 1 close, 2 self-closing
 	depth int // nesting depth of the element (root = 1)
+	end   int // offset just past the tag's '>'
+	eff   int // depth not counting pure wrapper components (see markWrapperDepth)
 }
 
 // scanJSX lists the JSX tags in code[from:to] with their nesting depth.
@@ -314,7 +316,7 @@ func scanJSX(code string, from, to int) []jsxTag {
 				if depth > 0 {
 					depth--
 				}
-				tags = append(tags, jsxTag{name: strings.TrimSpace(code[i+2 : j]), off: i, kind: 1, depth: depth + 1})
+				tags = append(tags, jsxTag{name: strings.TrimSpace(code[i+2 : j]), off: i, kind: 1, depth: depth + 1, end: j + 1})
 				i = j
 			}
 			continue
@@ -355,7 +357,7 @@ func scanJSX(code string, from, to int) []jsxTag {
 		if self {
 			attrEnd--
 		}
-		t := jsxTag{name: nm, off: i, attrs: code[attrStart:attrEnd]}
+		t := jsxTag{name: nm, off: i, attrs: code[attrStart:attrEnd], end: end + 1}
 		if self {
 			t.kind, t.depth = 2, depth+1
 		} else {
@@ -365,7 +367,79 @@ func scanJSX(code string, from, to int) []jsxTag {
 		tags = append(tags, t)
 		i = end
 	}
+	markWrapperDepth(code, tags)
 	return tags
+}
+
+// markWrapperDepth fills each tag's eff: its depth when pure wrapper components do not count.
+// A wrapper is a component (<Provider>, <QueryClientProvider>, <NiceModal.Provider>, a fragment)
+// whose whole content is one element — the provider chain around an app root. Such a chain is
+// idiomatic React, not tangled markup, so it adds no level; <App> nested eight Providers deep
+// around <AppContent /> is one level.
+func markWrapperDepth(code string, tags []jsxTag) {
+	blank := func(from, to int) bool { return from <= to && strings.TrimSpace(code[from:to]) == "" }
+	closeOf := make([]int, len(tags)) // index of the closing tag of each opening tag, -1 if none
+	var open []int
+	for i, t := range tags {
+		closeOf[i] = -1
+		switch t.kind {
+		case 0:
+			open = append(open, i)
+		case 1:
+			if n := len(open); n > 0 {
+				closeOf[open[n-1]] = i
+				open = open[:n-1]
+			}
+		}
+	}
+	spanEnd := func(i int) int { // offset where element i (with its content) ends
+		if tags[i].kind == 2 {
+			return tags[i].end
+		}
+		if c := closeOf[i]; c >= 0 {
+			return tags[c].end
+		}
+		return -1
+	}
+	isWrapper := func(i int) bool {
+		t := tags[i]
+		c := closeOf[i]
+		if t.kind != 0 || c < 0 || i+1 >= c {
+			return false
+		}
+		if t.name != "" && !(t.name[0] >= 'A' && t.name[0] <= 'Z') {
+			return false // <div> and friends are markup, whatever they contain
+		}
+		child := i + 1
+		if tags[child].kind == 1 {
+			return false
+		}
+		end := spanEnd(child)
+		return end >= 0 && blank(t.end, tags[child].off) && blank(end, tags[c].off)
+	}
+	var stack []int // eff depth of each open ancestor
+	for i := range tags {
+		top := 0
+		if n := len(stack); n > 0 {
+			top = stack[n-1]
+		}
+		switch tags[i].kind {
+		case 0:
+			eff := top + 1
+			if isWrapper(i) {
+				eff = top
+			}
+			tags[i].eff = eff
+			stack = append(stack, eff)
+		case 1:
+			if n := len(stack); n > 0 {
+				stack = stack[:n-1]
+			}
+			tags[i].eff = top
+		default:
+			tags[i].eff = top + 1
+		}
+	}
 }
 
 // hookCall is one useEffect / useLayoutEffect / useCallback / useMemo call.

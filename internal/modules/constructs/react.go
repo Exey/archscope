@@ -123,8 +123,8 @@ func scanReact(filePath string, m maskedFile) (hooks, comps []CSIssue) {
 		tags := scanJSX(f.code, fn.open, fn.close+1)
 		maxD, maxOff := 0, 0
 		for _, t := range tags {
-			if t.kind != 1 && t.depth > maxD {
-				maxD, maxOff = t.depth, t.off
+			if t.kind != 1 && t.eff > maxD {
+				maxD, maxOff = t.eff, t.off
 			}
 		}
 		if maxD > reactMaxJSXDepth {
