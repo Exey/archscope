@@ -359,6 +359,15 @@ func run(o runOptions) error {
 		}
 	}
 
+	// A review switches branches (or detaches on the request's commit): whatever way
+	// this run ends, put the user's own checkout back.
+	if o.reviewRef != "" && !resolved.WasClone {
+		if root, _, err := evolution.Toplevel(resolved.Path); err == nil {
+			restore := evolution.RememberHead(root)
+			defer restore(func(m string) { fmt.Println(" → " + m) })
+		}
+	}
+
 	// --review takes the merge/pull request's web address as well as a ref: fetch the
 	// request's head, learn its source and target branch, and review that.
 	if link, ok := evolution.ParseMRLink(o.reviewRef); ok {
